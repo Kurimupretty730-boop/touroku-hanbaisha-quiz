@@ -134,3 +134,11 @@
   .comboChoiceHead,.comboChoiceRow{grid-template-columns:30px repeat(var(--combo-cols,4),minmax(38px,1fr));min-width:270px;column-gap:2px}
   .comboChoiceHead{font-size:12px}.comboChoiceRow{font-size:13px;padding:7px 4px}
 }
+
+.yearPicker{border:0;padding:0;margin:16px 0;min-width:0}
+.yearPicker legend,#courseCount{font-weight:700;margin-bottom:10px}
+.yearPicker div{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px}
+.yearPicker .btn{min-height:44px;padding:8px 4px;font-size:14px}
+.yearPicker .btn[aria-pressed=true]{background:#20252b;color:white}
+.yearPicker .btn[aria-pressed=true]::before{content:"✓ "}
+#startMode:disabled{opacity:.4;cursor:default}

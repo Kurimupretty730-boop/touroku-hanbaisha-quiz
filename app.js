@@ -264,10 +264,6 @@ function setPage(p){
   $('#tabWeak').classList.toggle('active',p==='listPage');
 }
 function courseKey(type,year,chapter){ return `${type}|${year}|${chapter}`; }
-function pool(year='all',chapter='all'){
-  return Q.filter(q=>(year==='all'||q.year==year)&&(chapter==='all'||q.chapter==chapter));
-}
-
 function availableYears(){ return [...new Set(Q.map(q=>q.year))].sort((a,b)=>a-b); }
 
 function syncRegionUI(){
@@ -298,8 +294,8 @@ function renderHome(){
       <h2 style="margin-top:0">学習モード</h2>
       <div class="homegrid">
         <button class="modecard" id="normal"><h3>通常学習</h3><p>年度・章を選んで順番に学習。ここから開始した場合は毎回1問目から始まります。</p></button>
-        <button class="modecard" id="parallel"><h3>平行モード</h3><p>同じ章内の同じ問題番号を、令和元〜${availableYears().at(-1)}年で${availableYears().length}問連続して比較します。</p></button>
-        <button class="modecard" id="test"><h3>テストモード</h3><p>1年度120問を本番順に解答し、章別正答率と合格基準を表示します。</p></button>
+        <button class="modecard" id="parallel"><h3>平行モード</h3><p>選んだ年度の同じ章・同じ問番号を続けて比較します。</p></button>
+        <button class="modecard" id="test"><h3>テストモード</h3><p>選んだ年度を本番順に解き、年度ごとに章別正答率と合格判定を確認できます。</p></button>
         <button class="modecard kanpoModeCard" id="kanpoMode"><h3>🌿 漢方暗記モード</h3><p>漢方を一覧で確認。解説をタップで表示し、○・×を自分で付けて反復できます。</p></button>
         <button class="modecard shoyakuModeCard" id="shoyakuMode"><h3>🌱 生薬暗記モード</h3><p>生薬を一覧で確認。起源と作用を別々に開き、○・×で反復できます。</p></button>
       </div>
@@ -317,13 +313,12 @@ function modeName(type){
   return ({normal:'通常',parallel:'平行',test:'テスト',review:'復習',kanpoMemory:'漢方暗記',shoyakuMemory:'生薬暗記'})[type]||type;
 }
 function savedLabel(a){
-  if(a.type==='normal'){
-    const y=a.year==='all'?'全年度':`令和${a.year==1?'元':a.year}年度`;
-    const c=a.chapter==='all'?'全章':chapterName(+a.chapter);
-    return `${y}・${c}`;
+  if(['normal','parallel','test'].includes(a.type)){
+    const years=a.years || (a.year && a.year!=='all' ? [+a.year] : []);
+    const label=years.length ? `令和${years.map(y=>y===1?'元':y).join('・')}年度` : '全年度';
+    if(a.type==='test') return label;
+    return label+'・'+(a.chapter==='all'?'全章':chapterName(+a.chapter));
   }
-  if(a.type==='parallel') return a.chapter==='all'?'全章':chapterName(+a.chapter);
-  if(a.type==='test') return `令和${a.year==1?'元':a.year}年度`;
   if(a.type==='review') return a.reviewLabel||'復習';
   if(a.type==='kanpoMemory') return '漢方暗記・保存記録';
   if(a.type==='shoyakuMemory') return '生薬暗記・保存記録';
@@ -351,44 +346,58 @@ function selectorCard(title,body){
   $('#backHome').onclick=renderHome;
 }
 function chooseNormal(){
-  selectorCard('通常学習',`<div class="row"><select id="ySel" class="select"><option value="all">全年度</option>${availableYears().map(y=>`<option value="${y}">令和${y===1?'元':y}年度</option>`).join('')}</select><select id="cSel" class="select"><option value="all">全章</option>${chapterOrder().map(c=>`<option value="${c}">第${c}章</option>`).join('')}</select></div><p class="small">ここから開始すると、過去の回答履歴に関係なく必ず1問目から始まります。途中から再開したい場合は、問題画面の「保存」を押し、ホームの「保存した学習」から開いてください。</p>`);
-  $('#startMode').onclick=()=>startNormal($('#ySel').value,$('#cSel').value);
-}
-function startNormal(y,c){
-  const arr=pool(y,c);
-  // 学習モードから新しく入った場合は、過去の位置に関係なく必ず先頭から。
-  // 過去の○×履歴は S.progress に残るため、問題右上では確認できる。
-  S.active={type:'normal',region:regionKey(),year:y,chapter:c,ids:arr.map(q=>q.id),index:0,key:null,dirty:false,visited:[]};
-  save(); showActive();
+  chooseCourse('normal','通常学習','年度順に、選んだ章の最初の問題から始めます。');
 }
 function chooseParallel(){
-  selectorCard('平行モード',`<div class="row"><select id="cSel" class="select"><option value="all">全章</option>${chapterOrder().map(c=>`<option value="${c}">第${c}章</option>`).join('')}</select></div><p class="small">例：第1章なら「R1章内問1→R2章内問1→…→R${availableYears().at(-1)}章内問1→R1章内問2…」。</p>`);
-  $('#startMode').onclick=()=>startParallel($('#cSel').value);
-}
-function parallelIds(c){
-  const chs=c==='all'?chapterOrder():[+c], ids=[];
-  const years=availableYears();
-  chs.forEach(ch=>{
-    const max=ch===3?40:20;
-    for(let cq=1;cq<=max;cq++) for(const y of years){
-      const q=Q.find(x=>x.year===y&&x.chapter===ch&&x.chapterQuestion===cq);
-      if(q) ids.push(q.id);
-    }
-  });
-  return ids;
-}
-function startParallel(c){
-  S.active={type:'parallel',region:regionKey(),chapter:c,ids:parallelIds(c),index:0,key:null,dirty:false,visited:[]};
-  save();showActive();
+  chooseCourse('parallel','平行モード','同じ章・問番号を選んだ年度順に解いてから、次の問番号に進みます。');
 }
 function chooseTest(){
-  selectorCard('テストモード',`<div class="row"><select id="ySel" class="select">${availableYears().map(y=>`<option value="${y}">令和${y===1?'元':y}年度</option>`).join('')}</select></div><p class="small">その年度の120問を本番順に出題します。</p>`);
-  $('#startMode').onclick=()=>startTest($('#ySel').value);
+  chooseCourse('test','テストモード','古い年度から各120問を本番順に出題し、最後に年度別の結果を表示します。');
 }
-function startTest(y){
-  const ids=Q.filter(q=>q.year==y).sort((a,b)=>a.globalNumber-b.globalNumber).map(q=>q.id);
-  S.active={type:'test',region:regionKey(),year:y,ids,index:0,answers:{},dirty:false,visited:[]};
-  save();showActive();
+function chooseCourse(type,title,description){
+  const options=availableYears();
+  const chapters=type==='test'?'':`<label>章 <select id="cSel" class="select"><option value="all">全章</option>${chapterOrder().map(c=>`<option value="${c}">第${c}章</option>`).join('')}</select></label>`;
+  selectorCard(title,`<p class="small">${description}</p>
+    <fieldset class="yearPicker"><legend>年度（複数選択可）</legend>
+      <div><button class="btn" id="allYears">全年度</button>
+      ${options.map(y=>`<button class="btn" data-year="${y}">令和${y===1?'元':y}年度</button>`).join('')}</div>
+    </fieldset>${chapters}<p id="courseCount" role="status"></p>`);
+  const buttons=[...document.querySelectorAll('.yearPicker [data-year]')];
+  const selected=new Set();
+  let all=type!=='test';
+  let years,chapter,ids;
+  function update(){
+    $('#allYears').setAttribute('aria-pressed',all);
+    buttons.forEach(b=>b.setAttribute('aria-pressed',selected.has(+b.dataset.year)));
+    years=options.filter(y=>all||selected.has(y));
+    chapter=$('#cSel')?.value || 'all';
+    const items=Q.filter(q=>years.includes(q.year)&&(chapter==='all'||q.chapter==chapter));
+    if(type==='parallel'){
+      const order=chapterOrder();
+      items.sort((a,b)=>order.indexOf(a.chapter)-order.indexOf(b.chapter) ||
+        a.chapterQuestion-b.chapterQuestion || a.year-b.year);
+    }else{
+      items.sort((a,b)=>a.year-b.year || a.globalNumber-b.globalNumber);
+    }
+    ids=items.map(q=>q.id);
+    $('#courseCount').textContent=ids.length?`${years.length}年度分・全${ids.length}問`:'年度を選択してください';
+    $('#startMode').disabled=!ids.length;
+  }
+  $('#allYears').onclick=()=>{selected.clear();all=true;update();};
+  buttons.forEach(b=>b.onclick=()=>{
+    all=false;
+    const y=+b.dataset.year;
+    if(selected.has(y)) selected.delete(y);
+    else selected.add(y);
+    update();
+  });
+  if($('#cSel')) $('#cSel').onchange=update;
+  $('#startMode').onclick=()=>{
+    S.active={type,region:regionKey(),years,chapter,ids,index:0,dirty:false,visited:[]};
+    if(type==='test') S.active.answers={};
+    save();showActive();
+  };
+  update();
 }
 function findq(id){return Q.find(q=>q.id===id);}
 function showActive(){
@@ -396,7 +405,7 @@ function showActive(){
   const a=S.active;
   if(!a) return renderHome();
   if(a.index>=a.ids.length){
-    if(a.type==='test') return renderTestSummary();
+    if(a.type==='test') return renderCompletionSummary();
     return finishSession();
   }
   cur=findq(a.ids[a.index]);
@@ -711,16 +720,17 @@ function renderCompletionSummary(){
   const items=a.ids.map(findq).filter(Boolean);
   const answers=items.map(q=>({q,x:activeAnswer(a,q.id)}));
   const total=items.length,correct=answers.filter(z=>z.x?.correct).length,rate=total?correct/total*100:0;
-  const oneYear=[...new Set(items.map(q=>q.year))].length===1;
-  const fullYear=oneYear&&total===120&&new Set(items.map(q=>q.globalNumber)).size===120;
-  let extra='';
-  if(fullYear){
+  const years=[...new Set(items.map(q=>q.year))];
+  const extra=years.map(year=>{
+    const group=answers.filter(z=>z.q.year===year);
+    if(group.length!==120 || new Set(group.map(z=>z.q.globalNumber)).size!==120) return '';
+    const correct=group.filter(z=>z.x?.correct).length;
     const by={};chapterOrder().forEach(ch=>by[ch]={n:0,c:0});
-    answers.forEach(({q,x})=>{by[q.chapter].n++;if(x?.correct)by[q.chapter].c++;});
+    group.forEach(({q,x})=>{by[q.chapter].n++;if(x?.correct)by[q.chapter].c++;});
     const rows=chapterOrder().map(ch=>{const x=by[ch],p=x.n?x.c/x.n*100:0,need=Math.max(0,Math.ceil(x.n*.4)-x.c);return `<tr><td>${chapterName(ch)}</td><td>${x.c}/${x.n}</td><td>${p.toFixed(1)}%</td><td>${need?`40%まであと${need}問`:'40%以上'}</td></tr>`;}).join('');
     const need70=Math.max(0,84-correct),pass=correct>=84&&Object.values(by).every(x=>x.n&&x.c/x.n>=.4);
-    extra=`<p>${need70?`70%（84問）まであと${need70}問`:'総合70%以上'}</p><table><tr><th>章</th><th>正解</th><th>率</th><th>基準</th></tr>${rows}</table><h3>${pass?'合格基準クリア':'基準未達'}</h3><p class="small">判定基準：総合70%以上かつ各章40%以上。</p>`;
-  }
+    return `<h3>令和${year===1?"元":year}年度　${correct}/120（${(correct/120*100).toFixed(1)}%）</h3><p>${need70?`70%（84問）まであと${need70}問`:'総合70%以上'}</p><table><tr><th>章</th><th>正解</th><th>率</th><th>基準</th></tr>${rows}</table><h3>${pass?'合格基準クリア':'基準未達'}</h3><p class="small">判定基準：総合70%以上かつ各章40%以上。</p>`;
+  }).join('');
   $('#quiz').innerHTML=`<div class="card testSummary"><h2>終了</h2><p><b>${correct}/${total} 正解（${rate.toFixed(1)}%）</b></p>${extra}<div class="savebar"><button class="btn" id="summaryList">一覧を見る</button><button class="btn primary" id="done">ホームへ</button></div></div>`;
   $('#summaryList').onclick=showQuestionGrid;
   $('#done').onclick=()=>{S.active=null;save();renderHome();};
@@ -807,15 +817,6 @@ function finishSession(){
   $('#quiz').innerHTML='<div class="card"><h2>完了しました</h2><button class="btn primary" id="done">ホームへ</button></div>';
   $('#done').onclick=renderHome;
 }
-function renderTestSummary(){
-  const a=S.active,items=Q.filter(q=>q.year==a.year),by={};chapterOrder().forEach(ch=>by[ch]={n:0,c:0});
-  let total=0;items.forEach(q=>{by[q.chapter].n++;if(a.answers?.[q.id]?.correct){by[q.chapter].c++;total++;}});
-  const rows=chapterOrder().map(ch=>{const x=by[ch],p=x.c/x.n*100,need=Math.max(0,Math.ceil(x.n*.4)-x.c);return`<tr><td>${chapterName(ch)}</td><td>${x.c}/${x.n}</td><td>${p.toFixed(1)}%</td><td>${need?`40%まであと${need}問`:'40%以上'}</td></tr>`;}).join('');
-  const need70=Math.max(0,84-total),pass=total>=84&&Object.values(by).every(x=>x.c/x.n>=.4);
-  $('#quiz').innerHTML=`<div class="card testSummary"><h2>令和${a.year==1?'元':a.year}年度 結果</h2><p><b>総合 ${total}/120（${(total/120*100).toFixed(1)}%）</b><br>${need70?`70%（84問）まであと${need70}問`:'総合70%以上'}</p><table><tr><th>章</th><th>正解</th><th>率</th><th>基準</th></tr>${rows}</table><h3>${pass?'合格基準クリア':'基準未達'}</h3><p class="small">判定基準：総合70%以上かつ各章40%以上。</p><button class="btn primary" id="done">ホームへ</button></div>`;
-  $('#done').onclick=()=>{S.active=null;save();renderHome();};
-}
-
 function listMatch(q,f){
   const r=S.progress[q.id];
   if(f==='all') return true;
