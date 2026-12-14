@@ -252,7 +252,7 @@ function renderStats(){
   $('#seen').textContent=seen;
   $('#correct').textContent=cor;
   $('#weak').textContent=w;
-  $('#pbar').style.width=(seen/720*100)+'%';
+  $('#pbar').style.width=(seen/Q.length*100)+'%';
 }
 function chapterName(ch){ return ['','第1章','第2章','第3章','第4章','第5章'][ch]; }
 function setPage(p){
@@ -268,13 +268,16 @@ function pool(year='all',chapter='all'){
   return Q.filter(q=>(year==='all'||q.year==year)&&(chapter==='all'||q.chapter==chapter));
 }
 
+function availableYears(){ return [...new Set(Q.map(q=>q.year))].sort((a,b)=>a-b); }
+
 function syncRegionUI(){
+  $('.brand h1').textContent=`登録販売者｜${availableYears().length}年${Q.length}問`;
   const r=regionKey();
   $('#regionOkayama')?.classList.toggle('active',r==='okayama');
   $('#regionKumamoto')?.classList.toggle('active',r==='kumamoto');
   if($('#verifyStatus')){
     $('#verifyStatus').textContent=r==='kumamoto'
-      ?'✓ 熊本版：ユーザー提供の九州・沖縄エリア Verified テキストから720問を収録。問題・正答・解説は提供テキストを使用。'
+      ?`✓ 熊本版：九州・沖縄エリアの提供テキストから${Q.length}問を収録。問題・正答・解説は提供テキストを使用。`
       :'✓ 岡山版：公式解答PDFから作成：720 / 720問。起動時に正答キーを自動照合。';
   }
 }
@@ -289,13 +292,13 @@ function switchRegion(r){
   renderHome();
 }
 function renderHome(){
-  setPage('home'); syncRegionUI(); renderStats(); $('#scope').textContent=`${regionLabel()}・全720問`;
+  setPage('home'); syncRegionUI(); renderStats(); $('#scope').textContent=`${regionLabel()}・全${Q.length}問`;
   $('#home').innerHTML=`
     <div class="card">
       <h2 style="margin-top:0">学習モード</h2>
       <div class="homegrid">
         <button class="modecard" id="normal"><h3>通常学習</h3><p>年度・章を選んで順番に学習。ここから開始した場合は毎回1問目から始まります。</p></button>
-        <button class="modecard" id="parallel"><h3>平行モード</h3><p>同じ章内の同じ問題番号を、令和元〜6年で6問連続して比較します。</p></button>
+        <button class="modecard" id="parallel"><h3>平行モード</h3><p>同じ章内の同じ問題番号を、令和元〜${availableYears().at(-1)}年で${availableYears().length}問連続して比較します。</p></button>
         <button class="modecard" id="test"><h3>テストモード</h3><p>1年度120問を本番順に解答し、章別正答率と合格基準を表示します。</p></button>
         <button class="modecard kanpoModeCard" id="kanpoMode"><h3>🌿 漢方暗記モード</h3><p>漢方を一覧で確認。解説をタップで表示し、○・×を自分で付けて反復できます。</p></button>
         <button class="modecard shoyakuModeCard" id="shoyakuMode"><h3>🌱 生薬暗記モード</h3><p>生薬を一覧で確認。起源と作用を別々に開き、○・×で反復できます。</p></button>
@@ -348,7 +351,7 @@ function selectorCard(title,body){
   $('#backHome').onclick=renderHome;
 }
 function chooseNormal(){
-  selectorCard('通常学習',`<div class="row"><select id="ySel" class="select"><option value="all">全年度</option>${[1,2,3,4,5,6].map(y=>`<option value="${y}">令和${y===1?'元':y}年度</option>`).join('')}</select><select id="cSel" class="select"><option value="all">全章</option>${chapterOrder().map(c=>`<option value="${c}">第${c}章</option>`).join('')}</select></div><p class="small">ここから開始すると、過去の回答履歴に関係なく必ず1問目から始まります。途中から再開したい場合は、問題画面の「保存」を押し、ホームの「保存した学習」から開いてください。</p>`);
+  selectorCard('通常学習',`<div class="row"><select id="ySel" class="select"><option value="all">全年度</option>${availableYears().map(y=>`<option value="${y}">令和${y===1?'元':y}年度</option>`).join('')}</select><select id="cSel" class="select"><option value="all">全章</option>${chapterOrder().map(c=>`<option value="${c}">第${c}章</option>`).join('')}</select></div><p class="small">ここから開始すると、過去の回答履歴に関係なく必ず1問目から始まります。途中から再開したい場合は、問題画面の「保存」を押し、ホームの「保存した学習」から開いてください。</p>`);
   $('#startMode').onclick=()=>startNormal($('#ySel').value,$('#cSel').value);
 }
 function startNormal(y,c){
@@ -359,14 +362,15 @@ function startNormal(y,c){
   save(); showActive();
 }
 function chooseParallel(){
-  selectorCard('平行モード',`<div class="row"><select id="cSel" class="select"><option value="all">全章</option>${chapterOrder().map(c=>`<option value="${c}">第${c}章</option>`).join('')}</select></div><p class="small">例：第1章なら「R1章内問1→R2章内問1→…→R6章内問1→R1章内問2…」。</p>`);
+  selectorCard('平行モード',`<div class="row"><select id="cSel" class="select"><option value="all">全章</option>${chapterOrder().map(c=>`<option value="${c}">第${c}章</option>`).join('')}</select></div><p class="small">例：第1章なら「R1章内問1→R2章内問1→…→R${availableYears().at(-1)}章内問1→R1章内問2…」。</p>`);
   $('#startMode').onclick=()=>startParallel($('#cSel').value);
 }
 function parallelIds(c){
   const chs=c==='all'?chapterOrder():[+c], ids=[];
+  const years=availableYears();
   chs.forEach(ch=>{
     const max=ch===3?40:20;
-    for(let cq=1;cq<=max;cq++) for(let y=1;y<=6;y++){
+    for(let cq=1;cq<=max;cq++) for(const y of years){
       const q=Q.find(x=>x.year===y&&x.chapter===ch&&x.chapterQuestion===cq);
       if(q) ids.push(q.id);
     }
@@ -378,7 +382,7 @@ function startParallel(c){
   save();showActive();
 }
 function chooseTest(){
-  selectorCard('テストモード',`<div class="row"><select id="ySel" class="select">${[1,2,3,4,5,6].map(y=>`<option value="${y}">令和${y===1?'元':y}年度</option>`).join('')}</select></div><p class="small">その年度の120問を本番順に出題します。</p>`);
+  selectorCard('テストモード',`<div class="row"><select id="ySel" class="select">${availableYears().map(y=>`<option value="${y}">令和${y===1?'元':y}年度</option>`).join('')}</select></div><p class="small">その年度の120問を本番順に出題します。</p>`);
   $('#startMode').onclick=()=>startTest($('#ySel').value);
 }
 function startTest(y){
@@ -1070,8 +1074,8 @@ function integrity(){
   for(const r of ['okayama','kumamoto']){
     const bank=window.QUIZ_BANKS?.[r]||[];
     const key=window.ANSWER_KEYS?.[r]||{};
-    if(bank.length!==720)errs.push(`${r}:問題数`);
-    if(new Set(bank.map(q=>q.id)).size!==720)errs.push(`${r}:ID重複`);
+    if(bank.length!==(r==='kumamoto'?840:720))errs.push(`${r}:問題数`);
+    if(new Set(bank.map(q=>q.id)).size!==bank.length)errs.push(`${r}:ID重複`);
     bank.forEach(q=>{
       const expected=q.allCorrect?'ALL':q.answer;
       if(key[q.id]!==expected)errs.push(`${r}:${q.id}`);
@@ -1082,7 +1086,7 @@ function integrity(){
 function esc(s){return String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));}
 function exportData(){
   const b=new Blob([JSON.stringify(S,null,2)],{type:'application/json'}),a=document.createElement('a');
-  a.href=URL.createObjectURL(b);a.download='登録販売者720問_進捗.json';a.click();
+  a.href=URL.createObjectURL(b);a.download='登録販売者_進捗.json';a.click();
 }
 function importData(f){
   const r=new FileReader();r.onload=()=>{try{
