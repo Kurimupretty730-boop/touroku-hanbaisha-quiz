@@ -521,15 +521,79 @@ function splitTableCells(text,count=2){
   if(parts.length===count) return parts;
   return null;
 }
+// 連続した記述ラベルだけを対象にし、穴埋めの（ａ）などは分割しない。
+function statementHtml(s){
+  const labels=[...s.matchAll(/^([アイウエオａ-ｅa-e１-５])[ \t　]+(?=\S)/gm)];
+  const sequence=labels.map(m=>m[1]).join('');
+  if(labels.length<2 || !['アイウエオ','ａｂｃｄｅ','abcde','１２３４５'].some(order=>order.startsWith(sequence))) return esc(s);
+  const intro=esc(s.slice(0,labels[0].index).trimEnd());
+  return intro+labels.map((m,i)=>{
+    const text=s.slice(m.index,labels[i+1]?.index).trimEnd();
+    return `<div class="memoStatement">${esc(text)}</div>`;
+  }).join('');
+}
+
+function setupMemos(a,id){
+  const statements=$$('#quiz .memoStatement, #quiz .stemTableRow');
+  const rows=statements.length ? statements : $$('#quiz .choiceRefLine, #quiz .choiceRefTableRow, #quiz .comboChoiceRow');
+  const bar=$('#memoBar');
+  if(!rows.length){bar.hidden=true;return;}
+  const marks=a.memos?.[id] || {};
+  const reset=$('#memoClear');
+  function paint(){
+    reset.disabled=!Object.keys(marks).length;
+    rows.forEach((row,i)=>{
+      const mark=marks[i]||'－';
+      row.dataset.mark=mark;
+      row.setAttribute('aria-label',`メモ ${mark==='－'?'未判定':mark}　${row.textContent}`);
+    });
+  }
+  function persist(){
+    a.memos??={};
+    if(Object.keys(marks).length) a.memos[id]=marks;
+    else delete a.memos[id];
+    a.dirty=true;
+    paint();
+    save();
+  }
+  rows.forEach((row,i)=>{
+    row.classList.add('memoRow');
+    row.onclick=()=>{
+      if(S.memoOff)return;
+      if(!marks[i]) marks[i]='○';
+      else if(marks[i]==='○') marks[i]='×';
+      else delete marks[i];
+      persist();
+    };
+    row.onkeydown=e=>{
+      if(!S.memoOff && (e.key==='Enter'||e.key===' ')){
+        e.preventDefault();
+        if(!e.repeat) row.click();
+      }
+    };
+  });
+  reset.onclick=()=>{for(const key of Object.keys(marks)) delete marks[key];persist();};
+  paint();
+  syncMemoSetting();
+}
+function syncMemoSetting(){
+  const enabled=!S.memoOff;
+  if($('#memoToggle')) $('#memoToggle').checked=enabled;
+  $('#quiz').classList.toggle('memoEnabled',enabled);
+  $$('#quiz .memoRow').forEach(row=>{
+    if(enabled){row.tabIndex=0;row.setAttribute('role','button');}
+    else{row.removeAttribute('tabindex');row.removeAttribute('role');}
+  });
+}
 function stemHtml(stem){
   const s=prettyStem(stem);
   const headers=[...s.matchAll(/【([^】]+)】/g)].map(m=>m[1]);
-  if(headers.length<2) return esc(s);
+  if(headers.length<2) return statementHtml(s);
   const first=s.indexOf('【');
   const lineEnd=s.indexOf('\n',first);
   const headerBlock=(lineEnd>=0?s.slice(first,lineEnd):s.slice(first));
   const hs=[...headerBlock.matchAll(/【([^】]+)】/g)].map(m=>m[1]);
-  if(hs.length<2) return esc(s);
+  if(hs.length<2) return statementHtml(s);
   const intro=s.slice(0,first).trim();
   const rest=(lineEnd>=0?s.slice(lineEnd+1):'').trim();
   const lines=rest.split('\n').map(x=>x.trim()).filter(Boolean);
@@ -540,7 +604,7 @@ function stemHtml(stem){
     const cells=splitTableCells(m[2],hs.length);
     if(cells) rows.push({label:m[1],cells}); else leftovers.push(line);
   }
-  if(!rows.length) return esc(s);
+  if(!rows.length) return statementHtml(s);
   const table=`<div class="stemTable"><div class="stemTableHead"><span></span>${hs.map(h=>`<b>${esc(h)}</b>`).join('')}</div>${rows.map(r=>`<div class="stemTableRow"><b class="stemRowLabel">${esc(r.label)}</b>${r.cells.map(c=>`<span>${esc(c)}</span>`).join('')}</div>`).join('')}</div>`;
   return `${intro?`<div class="stemIntro">${esc(intro)}</div>`:''}${table}${leftovers.length?`<div class="stemLeftover">${esc(leftovers.join('\n'))}</div>`:''}`;
 }
@@ -592,6 +656,7 @@ function renderQuestion(){
   $('#quiz').innerHTML=`<div class="card">
     <div class="meta questionMeta"><span class="tag">${q.regionLabel||'岡山版'}</span><span class="tag">${q.yearLabel}</span>${q.region==='kumamoto'?`<span class="tag">${chapterName(q.chapter)}・問${q.chapterQuestion}</span>`:`<span class="tag">${q.partLabel} 問${q.partNumber}</span><span class="tag">${chapterName(q.chapter)}・章内問${q.chapterQuestion}</span>`}<span class="badge">${a.index+1}/${a.ids.length}</span><span id="attemptHistoryWrap" class="attemptHistoryWrap" style="${attemptHistoryText(q)?'':'display:none'}">過去 <b id="attemptHistory" class="attemptHistory">${attemptHistoryText(q)}</b></span></div>
     ${a.legacyResume?'<p class="small">旧版の保存データです。再開後の回答のみ採点します。以前の問題は「一覧」から解き直せます。</p>':''}
+    <div id="memoBar"><span>文をタップでメモ　○ → × → 解除</span><button id="memoClear">メモを全消去</button></div>
     <div class="qtext">${stemHtml(disp.stem)}</div>
     ${choiceReferenceHtml(disp.choices,disp.headers,disp.colHeaders)}
     <div class="answers fixedAnswers" style="--n:${disp.choices?.length||5}">${answerButtons(disp.choices?.length||5)}</div>
@@ -602,6 +667,7 @@ function renderQuestion(){
     <div id="sessionSaveMsg" class="small sessionSaveMsg" aria-live="polite"></div>
     <button id="exit" class="btn" style="width:100%;margin-top:8px">終了・一覧へ戻る</button>
   </div>`;
+  setupMemos(a,q.id);
   $$('.ans').forEach(b=>b.onclick=()=>answer(+b.dataset.n));
   $('.unknown').onclick=()=>answer(null);
   $('#prev').onclick=()=>{a.index--;updateAutoPosition();save();showActive();};
@@ -1148,7 +1214,8 @@ window.addEventListener('DOMContentLoaded',()=>{
   $('#regionKumamoto').onclick=()=>switchRegion('kumamoto');
   $('#tabHome').onclick=()=>page==='kanpo'?requestKanpoExit():page==='shoyaku'?requestShoyakuExit():(S.active?requestExit({kind:'home'}):renderHome());
   $('#tabWeak').onclick=()=>{if(page==='kanpo'){if(kanpoDirty){requestKanpoExit();}else renderList('weak');}else if(page==='shoyaku'){if(shoyakuDirty){requestShoyakuExit();}else renderList('weak');}else S.active?requestExit({kind:'list',filter:'weak'}):renderList('weak');};
-  $('#settings').onclick=()=>$('#modal').classList.add('show');
+  $('#settings').onclick=()=>{syncMemoSetting();$('#modal').classList.add('show');};
+  if($('#memoToggle')) $('#memoToggle').onchange=e=>{S.memoOff=!e.target.checked;syncMemoSetting();save();};
   $('#close').onclick=()=>$('#modal').classList.remove('show');
   $('#reset').onclick=()=>{if(confirm('全記録を消しますか？')){const r=regionKey();S=blank();S.currentRegion=r;Q=window.QUIZ_BANKS[r];save();renderHome();$('#modal').classList.remove('show');}};
   $('#export').onclick=exportData;
