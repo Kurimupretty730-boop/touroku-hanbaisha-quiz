@@ -394,7 +394,7 @@ function chooseCourse(type,title,description){
   if($('#cSel')) $('#cSel').onchange=update;
   $('#startMode').onclick=()=>{
     S.active={type,region:regionKey(),years,chapter,ids,index:0,dirty:false,visited:[]};
-    if(type==='test') S.active.answers={};
+    S.active.answers={};
     save();showActive();
   };
   update();
@@ -405,7 +405,7 @@ function showActive(){
   const a=S.active;
   if(!a) return renderHome();
   if(a.index>=a.ids.length){
-    if(a.type==='test') return renderCompletionSummary();
+    if(a.type!=='review'||a.retry) return renderCompletionSummary();
     return finishSession();
   }
   cur=findq(a.ids[a.index]);
@@ -588,9 +588,10 @@ function scopeName(a){
 function renderQuestion(){
   const a=S.active,q=cur,r=rec(q.id),disp=splitDisplayQuestion(q.text);
   $('#scope').textContent=scopeName(a);
-  const result=a.type==='test'?a.answers?.[q.id]:null;
+  const result=a.answers?.[q.id];
   $('#quiz').innerHTML=`<div class="card">
     <div class="meta questionMeta"><span class="tag">${q.regionLabel||'岡山版'}</span><span class="tag">${q.yearLabel}</span>${q.region==='kumamoto'?`<span class="tag">${chapterName(q.chapter)}・問${q.chapterQuestion}</span>`:`<span class="tag">${q.partLabel} 問${q.partNumber}</span><span class="tag">${chapterName(q.chapter)}・章内問${q.chapterQuestion}</span>`}<span class="badge">${a.index+1}/${a.ids.length}</span><span id="attemptHistoryWrap" class="attemptHistoryWrap" style="${attemptHistoryText(q)?'':'display:none'}">過去 <b id="attemptHistory" class="attemptHistory">${attemptHistoryText(q)}</b></span></div>
+    ${a.legacyResume?'<p class="small">旧版の保存データです。再開後の回答のみ採点します。以前の問題は「一覧」から解き直せます。</p>':''}
     <div class="qtext">${stemHtml(disp.stem)}</div>
     ${choiceReferenceHtml(disp.choices,disp.headers,disp.colHeaders)}
     <div class="answers fixedAnswers" style="--n:${disp.choices?.length||5}">${answerButtons(disp.choices?.length||5)}</div>
@@ -606,8 +607,9 @@ function renderQuestion(){
   $('#prev').onclick=()=>{a.index--;updateAutoPosition();save();showActive();};
   $('#questionList').onclick=showQuestionGrid;
   $('#saveOnly').onclick=saveActiveAndContinue;
+  if(a.index===a.ids.length-1 && nextUnvisitedIndex(a)<0 && (a.type!=='review'||a.retry)) $('#next').textContent='結果を見る';
   $('#next').onclick=goNext;
-  $('#exit').onclick=()=>requestExit({kind:a.type==='review'?'list':'home',filter:a.reviewFilter||'all'});
+  $('#exit').onclick=()=>requestExit({kind:a.type==='review'&&!a.retry?'list':'home',filter:a.reviewFilter||'all'});
   $('#statusCorrect').onclick=()=>setWeakState(false);
   $('#statusWeak').onclick=()=>setWeakState(true);
   if(result) reveal(result.selected,result.correct,result.unknown);
@@ -622,8 +624,8 @@ function answer(n){
   r.attempts.push({type:unk?'unknown':ok?'correct':'wrong',selected:n,ts:Date.now()});
   // 不正解・わからないは自動で弱点。正解は既定で弱点解除。
   r.weakState=!(ok&&!unk);
-  if(a.type==='test'){
-    a.answers=a.answers||{};
+  if(a.type!=='review'||a.retry){
+    a.answers??={};
     a.answers[q.id]={selected:n,correct:ok,unknown:unk};
   }
   a.dirty=true;save();renderStats();updateAttemptHistory();reveal(n,ok,unk);
@@ -661,7 +663,7 @@ function reveal(n,ok,unk){
 }
 
 function activeAnswer(a,id){
-  if(a.type==='test') return a.answers?.[id]||null;
+  if(a.type!=='review'||a.retry) return a.answers?.[id]||null;
   const r=S.progress[id];
   if(!r?.attempts?.length) return null;
   const x=r.attempts.at(-1);
@@ -674,7 +676,7 @@ function nextUnvisitedIndex(a){
 }
 function goNext(){
   const a=S.active;if(!a)return;
-  if(a.type==='review'){
+  if(a.type==='review'&&!a.retry){
     if(a.index<a.ids.length-1){a.index++;save();showActive();}
     else finishSession();
     return;
@@ -731,7 +733,38 @@ function renderCompletionSummary(){
     const need70=Math.max(0,84-correct),pass=correct>=84&&Object.values(by).every(x=>x.n&&x.c/x.n>=.4);
     return `<h3>令和${year===1?"元":year}年度　${correct}/120（${(correct/120*100).toFixed(1)}%）</h3><p>${need70?`70%（84問）まであと${need70}問`:'総合70%以上'}</p><table><tr><th>章</th><th>正解</th><th>率</th><th>基準</th></tr>${rows}</table><h3>${pass?'合格基準クリア':'基準未達'}</h3><p class="small">判定基準：総合70%以上かつ各章40%以上。</p>`;
   }).join('');
-  $('#quiz').innerHTML=`<div class="card testSummary"><h2>終了</h2><p><b>${correct}/${total} 正解（${rate.toFixed(1)}%）</b></p>${extra}<div class="savebar"><button class="btn" id="summaryList">一覧を見る</button><button class="btn primary" id="done">ホームへ</button></div></div>`;
+  const missed=answers.filter(({x})=>x&&!x.correct).map(({q})=>q.id);
+  const skipped=answers.filter(({x})=>!x).map(({q})=>q.id);
+  const target=Math.ceil(total*7/10);
+  const verdict=extra?'年度別の合格判定は下の表で確認できます。':
+    correct>=target?'合格範囲内です（練習の目安 70%以上）':`合格の目安（70%）まであと${target-correct}問です。`;
+  const rows=answers.map(({q,x},i)=>{
+    const mark=!x?'未回答':x.correct?'○ 正解':x.unknown?'× わからない':'× 不正解';
+    const selected=!x?'未回答':x.unknown?'わからない':CIRCLED[x.selected];
+    return `<details class="resultRow ${!x?'skipped':x.correct?'passed':'missed'}">
+      <summary><strong>${i+1}. ${mark}</strong> ${q.yearLabel}・第${q.chapter}章 問${q.chapterQuestion}
+        <span class="resultTitle">${esc(q.title || q.text.split("\n")[0])}</span>
+      </summary>
+      <p>${esc(q.text)}</p><b>回答 ${selected}　正解 ${q.allCorrect?'全員正解':CIRCLED[q.answer]}</b>
+      <p>${esc(q.explanation||'')}</p></details>`;
+  }).join('');
+  $('#quiz').innerHTML=`<div class="card testSummary">
+    <h2>${a.retry?'復習':'今回の学習'}結果</h2>
+    <div class="resultScore">${correct}/${total} 正解　${+rate.toFixed(1)}%</div>
+    <p>${verdict}</p>
+    ${a.legacyResume?'<p class="small">旧版での回答は今回の採点に含まれません。</p>':''}
+    <p>不正解 ${missed.length}問（わからない含む）・未回答 ${skipped.length}問</p>
+    ${missed.length?`<button class="btn primary retryBtn" id="retryWrong">間違えた問題を復習（${missed.length}問）</button>`:''}
+    ${skipped.length?`<button class="btn retryBtn" id="retrySkipped">未回答の問題を解く（${skipped.length}問）</button>`:''}
+    <div class="savebar"><button class="btn" id="summaryList">番号で移動</button><button class="btn" id="done">ホームへ</button></div>
+    ${extra}<h3>全問の結果</h3><p class="small">タップすると問題・回答・解説が開きます。</p>
+    ${rows}</div>`;
+  function retry(ids,reviewLabel){
+    S.active={type:'review',retry:true,region:regionKey(),reviewLabel,ids,index:0,answers:{},visited:[],dirty:false};
+    save();showActive();
+  }
+  if(missed.length) $('#retryWrong').onclick=()=>retry(missed,'間違えた問題の復習');
+  if(skipped.length) $('#retrySkipped').onclick=()=>retry(skipped,'未回答の問題');
   $('#summaryList').onclick=showQuestionGrid;
   $('#done').onclick=()=>{S.active=null;save();renderHome();};
   requestAnimationFrame(()=>window.scrollTo({top:0,left:0,behavior:'auto'}));
@@ -808,6 +841,10 @@ function resumeSaved(i){
     shoyakuSavedIndex=i;shoyakuDraft=JSON.parse(JSON.stringify(src.progress||{}));shoyakuDirty=false;shoyakuOnlyNg=false;shoyakuRandom=false;shoyakuRandomItems=[];resetShoyakuReveal();renderShoyakuModeSelect();return;
   }
   S.active=JSON.parse(JSON.stringify(src));
+  if(['normal','parallel'].includes(src.type)&&!src.answers){
+    S.active.answers={};
+    S.active.legacyResume=true;
+  }
   S.active.dirty=false;S.active.fromSaved=i;
   S.active.visited=Array.isArray(S.active.visited)?S.active.visited:[];
   save();showActive();

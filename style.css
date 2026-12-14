@@ -142,3 +142,14 @@
 .yearPicker .btn[aria-pressed=true]{background:#20252b;color:white}
 .yearPicker .btn[aria-pressed=true]::before{content:"✓ "}
 #startMode:disabled{opacity:.4;cursor:default}
+
+.resultScore{font-size:clamp(21px,5vw,30px);font-weight:800;letter-spacing:-.02em}
+.retryBtn{width:100%;margin-bottom:8px;min-height:48px}
+.resultRow{border-radius:10px;margin:6px 0;background:#f3f5f7;font-size:14px}
+.resultRow summary{cursor:pointer;padding:14px 10px}
+.resultRow strong{display:inline-block;min-width:6em;margin-right:6px}
+.resultRow.passed strong{color:#11644b}
+.resultRow.missed{background:#fff0ed}
+.resultRow.missed strong{color:#a12816}
+.resultRow p,.resultRow b{display:block;padding:0 12px 12px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}
+.resultTitle{display:block;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#343e49}
