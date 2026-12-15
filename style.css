@@ -171,3 +171,10 @@
 .memoEnabled .memoRow[data-mark="×"]::before{color:#ae211c;border-color:#df827a}
 .memoEnabled .memoRow:focus-visible{outline:2px solid #23689e}
 .memoEnabled .stemTableHead,.memoEnabled .choiceRefTableHead:has(~.memoRow),.memoEnabled .comboChoiceHead:has(~.memoRow){padding-left:30px}
+
+.resumeCard{border:1px solid #acd8c9;background:#f2fbf7;line-height:1.6}
+.resumeCard h2{margin:0 0 6px;font-size:19px;color:#12583f}
+.resumeCard p{margin:6px 0 12px;font-size:14px}
+.resumeCard .btn{width:100%;padding:13px;background:#126547}
+.resumeCard .small{text-align:center;margin-top:7px}
+#saveWarning{position:fixed;inset:0 0 auto;z-index:9999;background:#fff1d4;color:#712f08;padding:10px;pointer-events:none}

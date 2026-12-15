@@ -224,7 +224,120 @@ function load(){
   try{return Object.assign(blank(), JSON.parse(localStorage.getItem(K)||'{}'));}
   catch{return blank();}
 }
-function save(){ localStorage.setItem(K, JSON.stringify(S)); }
+function save(){
+  try{
+    localStorage.setItem(K,JSON.stringify(S));
+    return true;
+  }catch{
+    if(!$('#saveWarning')) document.body.insertAdjacentHTML('afterbegin','<div id="saveWarning" role="alert">保存できませんでした。閉じる前に設定から進捗を書き出してください。</div>');
+    return false;
+  }
+}
+// 学習中は active 自体を保存し、再読込時だけホームの再開枠へ移す。
+function parkQuiz(){
+  if(!S.active) return;
+  if(S.active.ids?.length && !S.active.completed) S.resume=S.active;
+  S.active=null;
+}
+function resumeInfo(a){
+  const region=sessionRegion(a)==='kumamoto'?'熊本版':'岡山版';
+  const name=region+' ｜ '+modeName(a.type);
+  if(a.type.endsWith('Memory')){
+    const marks=Object.values(a.progress);
+    return [name,(a.random?'ランダム':'カテゴリ順')+(a.onlyNg?'・×のみ':''),
+      `○ ${marks.filter(x=>x==='ok').length}　× ${marks.filter(x=>x==='ng').length}`];
+  }
+  const results=Object.values(a.answers||{});
+  const correct=results.filter(x=>x.correct).length;
+  return [name,savedLabel(a),`${a.index+1} / ${a.ids.length}問目　正解 ${correct}問・不正解 ${results.length-correct}問`];
+}
+function renderResume(){
+  if(!S.resume)return;
+  const [name,label,stats]=resumeInfo(S.resume);
+  $('#home').insertAdjacentHTML('afterbegin',`<section class="card resumeCard">
+    <h2>前回の続きから</h2><b>${esc(name)}</b><div>${esc(label)}</div>
+    <p>${esc(stats)}</p><button class="btn primary" id="resumeAuto">▶ 続きから再開する</button>
+    <div class="small">このブラウザに最新の1件を自動保存</div></section>`);
+  $('#resumeAuto').onclick=()=>restoreSession(S.resume,S.resume.fromSaved);
+}
+function beforeStart(start){
+  const a=S.resume;
+  if(!a)return start();
+  const modal=document.createElement('div');
+  modal.className='modal show';
+  modal.innerHTML=`<div class="modalbox" role="dialog" aria-modal="true" aria-label="途中の学習">
+    <h2>途中の学習があります</h2><p>${resumeInfo(a).map(esc).join('<br>')}</p>
+    <p class="small">保存すると「保存した学習」に別の記録として残ります。破棄しても回答履歴と手動保存は残ります。</p>
+    <div class="exitChoices"><button class="btn primary" id="keepGoing">前回の続きから</button>
+    <button class="btn" id="archiveAuto">保存して新しく始める</button>
+    <button class="btn" id="discardAuto">破棄して新しく始める</button>
+    <button class="btn" id="cancelStart">キャンセル</button></div></div>`;
+  document.body.appendChild(modal);
+  $('#cancelStart').onclick=()=>modal.remove();
+  $('#keepGoing').onclick=()=>{modal.remove();restoreSession(a,a.fromSaved);};
+  function proceed(){modal.remove();delete S.resume;start();}
+  $('#discardAuto').onclick=proceed;
+  $('#archiveAuto').onclick=()=>{
+    const copy=JSON.parse(JSON.stringify(a));
+    delete copy.fromSaved;
+    if(copy.type.endsWith('Memory')){
+      copy.label=savedLabel(copy);
+      copy.positionLabel=resumeInfo(copy).slice(1).join('　');
+      copy.savedAt=Date.now();
+      S.savedSessions.push(copy);
+    }else saveSession(copy);
+    if(!save()){S.savedSessions.pop();return;}
+    proceed();
+  };
+  $('#keepGoing').focus();
+}
+
+function rememberMemory(){
+  if(page!=='kanpo' && page!=='shoyaku')return;
+  if(!$('#'+page+' .kanpoTop'))return;
+  const k=page==='kanpo';
+  S.resume={
+    type:page+'Memory',region:regionKey(),progress:k?kanpoDraft:shoyakuDraft,
+    fromSaved:k?kanpoSavedIndex:shoyakuSavedIndex,dirty:k?kanpoDirty:shoyakuDirty,
+    random:k?kanpoRandom:shoyakuRandom,onlyNg:k?kanpoOnlyNg:shoyakuOnlyNg,
+    order:(k?kanpoRandomItems:shoyakuRandomItems).map(x=>x.rid),
+    revealed:[...(k?kanpoRevealed:shoyakuRevealed)],scroll:window.scrollY
+  };
+  return save();
+}
+function restoreMemory(a,i){
+  const k=a.type==='kanpoMemory';
+  const entries=new Map((k?allKanpoEntries():allShoyakuEntries()).map(x=>[x.rid,x]));
+  const order=a.order.map(id=>entries.get(id)).filter(Boolean);
+  const progress={...a.progress};
+  if(k){
+    kanpoDraft=progress;kanpoSavedIndex=i;kanpoDirty=a.dirty;
+    kanpoRandom=a.random;kanpoOnlyNg=a.onlyNg;kanpoRandomItems=order;
+    kanpoRevealed=new Set(a.revealed);renderKanpo();
+  }else{
+    shoyakuDraft=progress;shoyakuSavedIndex=i;shoyakuDirty=a.dirty;
+    shoyakuRandom=a.random;shoyakuOnlyNg=a.onlyNg;shoyakuRandomItems=order;
+    shoyakuRevealed=new Set(a.revealed);renderShoyaku();
+  }
+  window.scrollTo(0,a.scroll||0);
+  rememberMemory();
+}
+let scrollTimer;
+function rememberScroll(){
+  clearTimeout(scrollTimer);
+  if((page==='kanpo'||page==='shoyaku') && S.resume?.type===page+'Memory' && S.resume.scroll!==scrollY){
+    S.resume.scroll=scrollY;
+    save();
+  }
+}
+window.addEventListener('scroll',()=>{
+  if(page!=='kanpo'&&page!=='shoyaku')return;
+  clearTimeout(scrollTimer);
+  scrollTimer=setTimeout(rememberScroll,160);
+},{passive:true});
+window.addEventListener('pagehide',rememberScroll);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)rememberScroll();});
+
 function rec(id){
   const r=S.progress[id] || (S.progress[id]={attempts:[], weakState:null});
   if(!Array.isArray(r.attempts)) r.attempts=[];
@@ -288,6 +401,8 @@ function switchRegion(r){
   renderHome();
 }
 function renderHome(){
+  parkQuiz();
+  window.scrollTo(0,0);
   setPage('home'); syncRegionUI(); renderStats(); $('#scope').textContent=`${regionLabel()}・全${Q.length}問`;
   $('#home').innerHTML=`
     <div class="card">
@@ -301,11 +416,12 @@ function renderHome(){
       </div>
     </div>
     <div class="card"><h3 style="margin-top:0">保存した学習</h3><div id="saved"></div></div>`;
+  renderResume();
   $('#normal').onclick=chooseNormal;
   $('#parallel').onclick=chooseParallel;
   $('#test').onclick=chooseTest;
-  $('#kanpoMode').onclick=startKanpo;
-  $('#shoyakuMode').onclick=startShoyaku;
+  $('#kanpoMode').onclick=()=>beforeStart(startKanpo);
+  $('#shoyakuMode').onclick=()=>beforeStart(startShoyaku);
   renderSaved();
 }
 
@@ -338,7 +454,12 @@ function renderSaved(){
   el.querySelectorAll('.savedOpen').forEach(b=>b.onclick=()=>resumeSaved(+b.dataset.i));
   el.querySelectorAll('.savedDelete').forEach(b=>b.onclick=()=>{
     const i=+b.dataset.i;
-    if(confirm('この保存データを削除しますか？')){S.savedSessions.splice(i,1);save();renderSaved();}
+    if(confirm('この保存データを削除しますか？')){S.savedSessions.splice(i,1);
+      if(Number.isInteger(S.resume?.fromSaved)){
+        if(S.resume.fromSaved===i)delete S.resume.fromSaved;
+        else if(S.resume.fromSaved>i)S.resume.fromSaved--;
+      }
+      save();renderSaved();}
   });
 }
 function selectorCard(title,body){
@@ -392,11 +513,11 @@ function chooseCourse(type,title,description){
     update();
   });
   if($('#cSel')) $('#cSel').onchange=update;
-  $('#startMode').onclick=()=>{
+  $('#startMode').onclick=()=>beforeStart(()=>{
     S.active={type,region:regionKey(),years,chapter,ids,index:0,dirty:false,visited:[]};
     S.active.answers={};
-    save();showActive();
-  };
+    showActive();
+  });
   update();
 }
 function findq(id){return Q.find(q=>q.id===id);}
@@ -408,9 +529,11 @@ function showActive(){
     if(a.type!=='review'||a.retry) return renderCompletionSummary();
     return finishSession();
   }
+  delete a.completed;
   cur=findq(a.ids[a.index]);
   a.visited=Array.isArray(a.visited)?a.visited:[];
   if(cur && !a.visited.includes(cur.id)) a.visited.push(cur.id);
+  save();
   renderQuestion();
   requestAnimationFrame(()=>window.scrollTo({top:0,left:0,behavior:'auto'}));
 }
@@ -676,7 +799,7 @@ function renderQuestion(){
   setupMemos(a,q.id);
   $$('.ans').forEach(b=>b.onclick=()=>answer(+b.dataset.n));
   $('.unknown').onclick=()=>answer(null);
-  $('#prev').onclick=()=>{a.index--;updateAutoPosition();save();showActive();};
+  $('#prev').onclick=()=>{a.index--;showActive();};
   $('#questionList').onclick=showQuestionGrid;
   $('#saveOnly').onclick=saveActiveAndContinue;
   if(a.index===a.ids.length-1 && nextUnvisitedIndex(a)<0 && (a.type!=='review'||a.retry)) $('#next').textContent='結果を見る';
@@ -687,19 +810,13 @@ function renderQuestion(){
   if(result) reveal(result.selected,result.correct,result.unknown);
 }
 
-function updateAutoPosition(){
-  // 以前は通常学習の位置を自動保存していたが、現在は明示的な「保存」だけで再開位置を保持する。
-  // 学習モードからの新規開始は常に1問目から。
-}
 function answer(n){
   const a=S.active,q=cur,unk=n===null,ok=q.allCorrect?true:n===q.answer,r=rec(q.id);
   r.attempts.push({type:unk?'unknown':ok?'correct':'wrong',selected:n,ts:Date.now()});
   // 不正解・わからないは自動で弱点。正解は既定で弱点解除。
   r.weakState=!(ok&&!unk);
-  if(a.type!=='review'||a.retry){
-    a.answers??={};
-    a.answers[q.id]={selected:n,correct:ok,unknown:unk};
-  }
+  a.answers??={};
+  a.answers[q.id]={selected:n,correct:ok,unknown:unk};
   a.dirty=true;save();renderStats();updateAttemptHistory();reveal(n,ok,unk);
 }
 function setWeakState(isWeak){
@@ -735,7 +852,7 @@ function reveal(n,ok,unk){
 }
 
 function activeAnswer(a,id){
-  if(a.type!=='review'||a.retry) return a.answers?.[id]||null;
+  if(a.answers || a.type!=='review'||a.retry) return a.answers?.[id]||null;
   const r=S.progress[id];
   if(!r?.attempts?.length) return null;
   const x=r.attempts.at(-1);
@@ -749,7 +866,7 @@ function nextUnvisitedIndex(a){
 function goNext(){
   const a=S.active;if(!a)return;
   if(a.type==='review'&&!a.retry){
-    if(a.index<a.ids.length-1){a.index++;save();showActive();}
+    if(a.index<a.ids.length-1){a.index++;showActive();}
     else finishSession();
     return;
   }
@@ -757,11 +874,11 @@ function goNext(){
   // 以前に解答済みの問題も飛ばさない。
   if(a.index<a.ids.length-1){
     a.index++;
-    updateAutoPosition();save();showActive();return;
+    showActive();return;
   }
   // 一覧から途中へジャンプした場合だけ、今回のセッションでまだ表示していない問題へ戻る。
   const ni=nextUnvisitedIndex(a);
-  if(ni>=0){a.index=ni;updateAutoPosition();save();showActive();return;}
+  if(ni>=0){a.index=ni;showActive();return;}
   renderCompletionSummary();
 }
 function answerMark(a,id){
@@ -785,12 +902,13 @@ function showQuestionGrid(){
     return `<button class="qJump ${cls} ${i===a.index?'current':''}" data-i="${i}"><span>${i+1}</span>${m?`<b>${m}</b>`:''}</button>`;
   }).join('');
   g.querySelectorAll('.qJump').forEach(b=>b.onclick=()=>{
-    a.index=+b.dataset.i;updateAutoPosition();save();$('#qGridModal').classList.remove('show');showActive();
+    a.index=+b.dataset.i;$('#qGridModal').classList.remove('show');showActive();
   });
   $('#qGridModal').classList.add('show');
 }
 function renderCompletionSummary(){
   const a=S.active;if(!a)return;
+  a.completed=true;save();
   const items=a.ids.map(findq).filter(Boolean);
   const answers=items.map(q=>({q,x:activeAnswer(a,q.id)}));
   const total=items.length,correct=answers.filter(z=>z.x?.correct).length,rate=total?correct/total*100:0;
@@ -833,7 +951,7 @@ function renderCompletionSummary(){
     ${rows}</div>`;
   function retry(ids,reviewLabel){
     S.active={type:'review',retry:true,region:regionKey(),reviewLabel,ids,index:0,answers:{},visited:[],dirty:false};
-    save();showActive();
+    showActive();
   }
   if(missed.length) $('#retryWrong').onclick=()=>retry(missed,'間違えた問題の復習');
   if(skipped.length) $('#retrySkipped').onclick=()=>retry(skipped,'未回答の問題');
@@ -845,8 +963,9 @@ function renderCompletionSummary(){
 function ensureExitModal(){
   if($('#exitModal')) return;
   const d=document.createElement('div');d.id='exitModal';d.className='modal';
-  d.innerHTML=`<div class="modalbox"><h2>この学習を終了しますか？</h2><p class="small">回答履歴・弱点指定は常に保存されます。「保存して戻る」は、この位置を保存して戻ります。保存データから再開中の場合は同じ保存枠を上書きします。</p><div class="exitChoices"><button id="exitSave" class="btn primary">保存して戻る</button><button id="exitNoSave" class="btn">保存せず戻る</button><button id="exitCancel" class="btn">問題に戻る</button></div></div>`;
+  d.innerHTML=`<div class="modalbox"><h2>この学習を終了しますか？</h2><p class="small">回答履歴・弱点指定は常に保存されます。「保存して戻る」は、この位置を保存して戻ります。保存データから再開中の場合は同じ保存枠を上書きします。</p><div class="exitChoices"><button id="pauseQuiz" class="btn primary">自動保存して戻る</button><button id="exitSave" class="btn">保存して戻る</button><button id="exitNoSave" class="btn">自動保存を破棄して戻る</button><button id="exitCancel" class="btn">問題に戻る</button></div></div>`;
   document.body.appendChild(d);
+  $('#pauseQuiz').onclick=()=>{S.resume=S.active;completeExit(false);};
   $('#exitSave').onclick=()=>completeExit(true);
   $('#exitNoSave').onclick=()=>completeExit(false);
   $('#exitCancel').onclick=()=>{$('#exitModal').classList.remove('show');pendingExit=null;};
@@ -877,9 +996,9 @@ function saveSession(a){
 }
 function saveActiveAndContinue(){
   const a=S.active;if(!a)return;
-  updateAutoPosition();
+
   const result=saveSession(a);
-  save();
+  if(!save())return;
   const msg=$('#sessionSaveMsg');
   if(msg){
     msg.textContent=result.updated?'上書き保存しました。':'保存しました。';
@@ -889,9 +1008,10 @@ function saveActiveAndContinue(){
 }
 function completeExit(doSave){
   const dest=pendingExit||{kind:'home'};
-  if(doSave&&S.active) saveSession(S.active);
-  updateAutoPosition();
-  S.active=null;save();
+  const current=S.active;
+  if(doSave&&current) saveSession(current);
+  S.active=null;
+  if(!save()){S.active=current;delete S.resume;return;}
   $('#exitModal')?.classList.remove('show');pendingExit=null;
   goDestination(dest);
 }
@@ -901,6 +1021,16 @@ function goDestination(dest){
 }
 function resumeSaved(i){
   const src=S.savedSessions[i];if(!src)return;
+  beforeStart(()=>restoreSession(src,i));
+}
+function restoreSession(src,i){
+  delete S.resume;
+  if(src.type.endsWith('Memory') && src.order){
+    S.currentRegion=sessionRegion(src);
+    Q=window.QUIZ_BANKS[S.currentRegion];
+    syncRegionUI();
+    return restoreMemory(src,i);
+  }
   if(src.type!=='kanpoMemory'&&src.type!=='shoyakuMemory'){
     S.currentRegion=sessionRegion(src);
     Q=window.QUIZ_BANKS[S.currentRegion];
@@ -919,7 +1049,7 @@ function resumeSaved(i){
   }
   S.active.dirty=false;S.active.fromSaved=i;
   S.active.visited=Array.isArray(S.active.visited)?S.active.visited:[];
-  save();showActive();
+  showActive();
 }
 function finishSession(){
   S.active=null;save();
@@ -944,11 +1074,11 @@ function renderList(initialFilter='all',initialChapter='all'){
     const arr=Q.filter(q=>(c==='all'||q.chapter==c)&&listMatch(q,f));
     $('#scope').textContent=filterLabel(f);
     $('#li').innerHTML=arr.length?arr.map((q,i)=>`<button class="listItem" data-i="${i}"><b>${q.yearLabel}｜${chapterName(q.chapter)}｜章内問${q.chapterQuestion}</b><div class="small">${esc(q.title)}</div></button>`).join(''):'<p class="small">該当なし</p>';
-    $('#li').querySelectorAll('.listItem').forEach(b=>b.onclick=()=>{
+    $('#li').querySelectorAll('.listItem').forEach(b=>b.onclick=()=>beforeStart(()=>{
       const ids=arr.map(x=>x.id),idx=+b.dataset.i;
-      S.active={type:'review',region:regionKey(),reviewFilter:f,reviewChapter:c,reviewLabel:`${filterLabel(f)}復習`,ids,index:idx,dirty:false};
-      save();showActive();
-    });
+      S.active={type:'review',region:regionKey(),reviewFilter:f,reviewChapter:c,reviewLabel:`${filterLabel(f)}復習`,ids,index:idx,dirty:false,answers:{}};
+      showActive();
+    }));
   }
   $('#lf').onchange=draw;$('#lc').onchange=draw;draw();
 }
@@ -972,7 +1102,7 @@ function startKanpo(){
   renderKanpoModeSelect();
 }
 function renderKanpoModeSelect(){
-  setPage('kanpo');renderStats();$('#scope').textContent='漢方暗記';
+  save();setPage('kanpo');renderStats();$('#scope').textContent='漢方暗記';
   const st=kanpoStats();
   $('#kanpo').innerHTML=`<div class="card"><h2>🌿 漢方暗記モード</h2><p class="small">○ ${st.ok}　× ${st.ng}　未選択 ${st.blank}　/ ${st.total}種類</p><p>表示方法を選んでください。</p><div class="kanpoModeChoices"><button id="kanpoCategoryStart" class="modecard"><h3>カテゴリ順</h3><p>かぜ・胃・鼻など、カテゴリ別に一覧表示します。</p></button><button id="kanpoRandomStart" class="modecard kanpoRandomCard"><h3>🔀 完全ランダム</h3><p>カテゴリ名を表示せず、漢方を完全にランダムな順番で並べます。</p></button></div><div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button id="kanpoResetProgress" class="btn">記録をリセット</button><button id="kanpoSelectExit" class="btn">ホームへ</button></div></div>`;
   $('#kanpoResetProgress').onclick=requestKanpoReset;
@@ -1035,6 +1165,7 @@ function renderKanpo(){
   $('#kanpoNgMode').onclick=()=>{kanpoOnlyNg=true;resetKanpoReveal();if(kanpoRandom)kanpoRandomItems=shuffledKanpo(allKanpoEntries().filter(x=>kanpoDraft?.[x.key]==='ng'));renderKanpo();window.scrollTo({top:0,behavior:'auto'});};
   if($('#kanpoAllMode')) $('#kanpoAllMode').onclick=()=>{kanpoOnlyNg=false;resetKanpoReveal();if(kanpoRandom)kanpoRandomItems=shuffledKanpo(allKanpoEntries());renderKanpo();window.scrollTo({top:0,behavior:'auto'});};
   if($('#kanpoReshuffle')) $('#kanpoReshuffle').onclick=()=>{resetKanpoReveal();kanpoRandomItems=shuffledKanpo(allKanpoEntries().filter(x=>!kanpoOnlyNg||kanpoDraft?.[x.key]==='ng'));renderKanpo();window.scrollTo({top:0,behavior:'auto'});};
+  rememberMemory();
 }
 function saveKanpo(){
   const data=JSON.parse(JSON.stringify(kanpoDraft||{}));
@@ -1043,7 +1174,9 @@ function saveKanpo(){
   }else{
     S.kanpoProgress=data;
   }
-  save();kanpoDirty=false;
+  kanpoDirty=false;
+  if(!rememberMemory()){kanpoDirty=true;return false;}
+
   const msg=$('#kanpoSaveMsg');if(msg){msg.textContent=Number.isInteger(kanpoSavedIndex)?'保存記録を上書きしました。':'保存しました。';setTimeout(()=>{if($('#kanpoSaveMsg'))$('#kanpoSaveMsg').textContent='';},1800);}
 }
 function archiveKanpoProgress(){
@@ -1065,6 +1198,7 @@ function ensureKanpoResetModal(){
 }
 function requestKanpoReset(){ensureKanpoResetModal();$('#kanpoResetModal').classList.add('show');}
 function performKanpoReset(archive){
+  delete S.resume;
   if(archive)archiveKanpoProgress();
   S.kanpoProgress={};kanpoDraft={};kanpoSavedIndex=null;kanpoDirty=false;kanpoOnlyNg=false;kanpoRandom=false;kanpoRandomItems=[];resetKanpoReveal();
   save();$('#kanpoResetModal')?.classList.remove('show');renderHome();
@@ -1072,10 +1206,11 @@ function performKanpoReset(archive){
 function ensureKanpoExitModal(){
   if($('#kanpoExitModal')) return;
   const d=document.createElement('div');d.id='kanpoExitModal';d.className='modal';
-  d.innerHTML=`<div class="modalbox"><h2>漢方暗記を終了しますか？</h2><p class="small">保存しない場合、今回の○×変更は捨てて最後に保存した状態へ戻ります。</p><div class="exitChoices"><button id="kanpoExitSave" class="btn primary">保存して戻る</button><button id="kanpoExitDiscard" class="btn">保存せず戻る</button><button id="kanpoExitCancel" class="btn">漢方暗記に戻る</button></div></div>`;
+  d.innerHTML=`<div class="modalbox"><h2>漢方暗記を終了しますか？</h2><p class="small">「自動保存して戻る」で、次回も同じ位置から再開できます。</p><div class="exitChoices"><button id="kanpoPause" class="btn primary">自動保存して戻る</button><button id="kanpoExitSave" class="btn">保存して戻る</button><button id="kanpoExitDiscard" class="btn">自動保存を破棄して戻る</button><button id="kanpoExitCancel" class="btn">漢方暗記に戻る</button></div></div>`;
   document.body.appendChild(d);
-  $('#kanpoExitSave').onclick=()=>{saveKanpo();$('#kanpoExitModal').classList.remove('show');kanpoDraft=null;kanpoSavedIndex=null;kanpoDirty=false;renderHome();};
-  $('#kanpoExitDiscard').onclick=()=>{$('#kanpoExitModal').classList.remove('show');kanpoDraft=null;kanpoSavedIndex=null;kanpoDirty=false;renderHome();};
+  $('#kanpoPause').onclick=()=>{if(!rememberMemory())return;$('#kanpoExitModal').classList.remove('show');renderHome();};
+  $('#kanpoExitSave').onclick=()=>{if(saveKanpo()===false)return;$('#kanpoExitModal').classList.remove('show');kanpoDraft=null;kanpoSavedIndex=null;kanpoDirty=false;renderHome();};
+  $('#kanpoExitDiscard').onclick=()=>{delete S.resume;save();$('#kanpoExitModal').classList.remove('show');kanpoDraft=null;kanpoSavedIndex=null;kanpoDirty=false;renderHome();};
   $('#kanpoExitCancel').onclick=()=>$('#kanpoExitModal').classList.remove('show');
 }
 function requestKanpoExit(){
@@ -1099,7 +1234,7 @@ function startShoyaku(){
   renderShoyakuModeSelect();
 }
 function renderShoyakuModeSelect(){
-  setPage('shoyaku');renderStats();$('#scope').textContent='生薬暗記';
+  save();setPage('shoyaku');renderStats();$('#scope').textContent='生薬暗記';
   const st=shoyakuStats();
   $('#shoyaku').innerHTML=`<div class="card"><h2>🌱 生薬暗記モード</h2><p class="small">○ ${st.ok}　× ${st.ng}　未選択 ${st.blank}　/ ${st.total}種類</p><p>表示方法を選んでください。</p><div class="kanpoModeChoices"><button id="shoyakuCategoryStart" class="modecard"><h3>カテゴリ順</h3><p>カテゴリと重要度ごとに一覧表示します。</p></button><button id="shoyakuRandomStart" class="modecard kanpoRandomCard"><h3>🔀 完全ランダム</h3><p>カテゴリ名を隠して完全ランダム。名前の後ろに重要度の★だけ表示します。</p></button></div><div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button id="shoyakuResetProgress" class="btn">記録をリセット</button><button id="shoyakuSelectExit" class="btn">ホームへ</button></div></div>`;
   $('#shoyakuResetProgress').onclick=requestShoyakuReset;
@@ -1147,12 +1282,15 @@ function renderShoyaku(){
   $('#shoyakuNgMode').onclick=()=>{shoyakuOnlyNg=true;resetShoyakuReveal();if(shoyakuRandom)shoyakuRandomItems=shuffledShoyaku(allShoyakuEntries().filter(x=>shoyakuDraft?.[x.key]==='ng'));renderShoyaku();window.scrollTo({top:0,behavior:'auto'});};
   if($('#shoyakuAllMode'))$('#shoyakuAllMode').onclick=()=>{shoyakuOnlyNg=false;resetShoyakuReveal();if(shoyakuRandom)shoyakuRandomItems=shuffledShoyaku(allShoyakuEntries());renderShoyaku();window.scrollTo({top:0,behavior:'auto'});};
   if($('#shoyakuReshuffle'))$('#shoyakuReshuffle').onclick=()=>{resetShoyakuReveal();shoyakuRandomItems=shuffledShoyaku(allShoyakuEntries().filter(x=>!shoyakuOnlyNg||shoyakuDraft?.[x.key]==='ng'));renderShoyaku();window.scrollTo({top:0,behavior:'auto'});};
+  rememberMemory();
 }
 function saveShoyaku(){
   const data=JSON.parse(JSON.stringify(shoyakuDraft||{}));
   if(Number.isInteger(shoyakuSavedIndex)&&S.savedSessions[shoyakuSavedIndex]?.type==='shoyakuMemory'){S.savedSessions[shoyakuSavedIndex].progress=data;S.savedSessions[shoyakuSavedIndex].savedAt=Date.now();}
   else S.shoyakuProgress=data;
-  save();shoyakuDirty=false;const msg=$('#shoyakuSaveMsg');if(msg){msg.textContent=Number.isInteger(shoyakuSavedIndex)?'保存記録を上書きしました。':'保存しました。';setTimeout(()=>{if($('#shoyakuSaveMsg'))$('#shoyakuSaveMsg').textContent='';},1800);}
+  shoyakuDirty=false;
+  if(!rememberMemory()){shoyakuDirty=true;return false;}
+  const msg=$('#shoyakuSaveMsg');if(msg){msg.textContent=Number.isInteger(shoyakuSavedIndex)?'保存記録を上書きしました。':'保存しました。';setTimeout(()=>{if($('#shoyakuSaveMsg'))$('#shoyakuSaveMsg').textContent='';},1800);}
 }
 function archiveShoyakuProgress(){
   const data=JSON.parse(JSON.stringify(shoyakuDraft||S.shoyakuProgress||{}));
@@ -1166,15 +1304,17 @@ function ensureShoyakuResetModal(){
 }
 function requestShoyakuReset(){ensureShoyakuResetModal();$('#shoyakuResetModal').classList.add('show');}
 function performShoyakuReset(archive){
+  delete S.resume;
   if(archive)archiveShoyakuProgress();
   S.shoyakuProgress={};shoyakuDraft={};shoyakuSavedIndex=null;shoyakuDirty=false;shoyakuOnlyNg=false;shoyakuRandom=false;shoyakuRandomItems=[];resetShoyakuReveal();
   save();$('#shoyakuResetModal')?.classList.remove('show');renderHome();
 }
 function ensureShoyakuExitModal(){
   if($('#shoyakuExitModal'))return;const d=document.createElement('div');d.id='shoyakuExitModal';d.className='modal';
-  d.innerHTML=`<div class="modalbox"><h2>生薬暗記を終了しますか？</h2><p class="small">保存しない場合、今回の○×変更は捨てて最後に保存した状態へ戻ります。</p><div class="exitChoices"><button id="shoyakuExitSave" class="btn primary">保存して戻る</button><button id="shoyakuExitDiscard" class="btn">保存せず戻る</button><button id="shoyakuExitCancel" class="btn">生薬暗記に戻る</button></div></div>`;document.body.appendChild(d);
-  $('#shoyakuExitSave').onclick=()=>{saveShoyaku();$('#shoyakuExitModal').classList.remove('show');shoyakuDraft=null;shoyakuSavedIndex=null;shoyakuDirty=false;renderHome();};
-  $('#shoyakuExitDiscard').onclick=()=>{$('#shoyakuExitModal').classList.remove('show');shoyakuDraft=null;shoyakuSavedIndex=null;shoyakuDirty=false;renderHome();};
+  d.innerHTML=`<div class="modalbox"><h2>生薬暗記を終了しますか？</h2><p class="small">「自動保存して戻る」で、次回も同じ位置から再開できます。</p><div class="exitChoices"><button id="shoyakuPause" class="btn primary">自動保存して戻る</button><button id="shoyakuExitSave" class="btn">保存して戻る</button><button id="shoyakuExitDiscard" class="btn">自動保存を破棄して戻る</button><button id="shoyakuExitCancel" class="btn">生薬暗記に戻る</button></div></div>`;document.body.appendChild(d);
+  $('#shoyakuPause').onclick=()=>{if(!rememberMemory())return;$('#shoyakuExitModal').classList.remove('show');renderHome();};
+  $('#shoyakuExitSave').onclick=()=>{if(saveShoyaku()===false)return;$('#shoyakuExitModal').classList.remove('show');shoyakuDraft=null;shoyakuSavedIndex=null;shoyakuDirty=false;renderHome();};
+  $('#shoyakuExitDiscard').onclick=()=>{delete S.resume;save();$('#shoyakuExitModal').classList.remove('show');shoyakuDraft=null;shoyakuSavedIndex=null;shoyakuDirty=false;renderHome();};
   $('#shoyakuExitCancel').onclick=()=>$('#shoyakuExitModal').classList.remove('show');
 }
 function requestShoyakuExit(){if(!shoyakuDirty){shoyakuDraft=null;shoyakuSavedIndex=null;renderHome();return;}ensureShoyakuExitModal();$('#shoyakuExitModal').classList.add('show');}
@@ -1202,7 +1342,7 @@ function importData(f){
   const r=new FileReader();r.onload=()=>{try{
     S=Object.assign(blank(),JSON.parse(r.result));
     Q=window.QUIZ_BANKS?.[regionKey()]||window.QUIZ_QUESTIONS;
-    save();renderHome();$('#modal').classList.remove('show');
+    parkQuiz();save();renderHome();$('#modal').classList.remove('show');
   }catch{alert('読み込めません');}};r.readAsText(f);
 }
 function statDestination(filter){
@@ -1216,7 +1356,13 @@ window.addEventListener('DOMContentLoaded',()=>{
   const e=integrity();
   if(e.length){document.body.innerHTML='<pre>正答データ検証エラー\n'+e.slice(0,20).join('\n')+'</pre>';return;}
   syncRegionUI();
+  $('#kanpo').addEventListener('click',e=>{
+    if(e.target.closest('.kanpoJudge button,.kanpoAnswer,.shoyakuAnswer'))rememberMemory();
+  });
   $('#regionOkayama').onclick=()=>switchRegion('okayama');
+  $('#shoyaku').addEventListener('click',e=>{
+    if(e.target.closest('.kanpoJudge button,.kanpoAnswer,.shoyakuAnswer'))rememberMemory();
+  });
   $('#regionKumamoto').onclick=()=>switchRegion('kumamoto');
   $('#tabHome').onclick=()=>page==='kanpo'?requestKanpoExit():page==='shoyaku'?requestShoyakuExit():(S.active?requestExit({kind:'home'}):renderHome());
   $('#tabWeak').onclick=()=>{if(page==='kanpo'){if(kanpoDirty){requestKanpoExit();}else renderList('weak');}else if(page==='shoyaku'){if(shoyakuDirty){requestShoyakuExit();}else renderList('weak');}else S.active?requestExit({kind:'list',filter:'weak'}):renderList('weak');};
