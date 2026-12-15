@@ -558,8 +558,14 @@ function setupMemos(a,id){
   }
   rows.forEach((row,i)=>{
     row.classList.add('memoRow');
-    row.onclick=()=>{
+    // 連続クリックによる単語・段落選択だけを抑え、ドラッグと長押しは残す。
+    row.onmousedown=e=>{
+      if(!S.memoOff && e.button===0 && e.detail>1 && !e.sourceCapabilities?.firesTouchEvents) e.preventDefault();
+    };
+    row.onclick=e=>{
       if(S.memoOff)return;
+      const selection=window.getSelection();
+      if(e.detail && selection && !selection.isCollapsed && selection.containsNode(row,true)) return;
       if(!marks[i]) marks[i]='○';
       else if(marks[i]==='○') marks[i]='×';
       else delete marks[i];
